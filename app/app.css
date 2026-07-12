@@ -1,15 +1,206 @@
-@import "tailwindcss";
-
-@theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif,
-    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+._social_login_form_btn_link,
+._social_registration_form_btn_link {
+  white-space: nowrap;
 }
 
-html,
-body {
-  @apply bg-white dark:bg-gray-950;
+.cursor-pointer {
+  cursor: pointer;
+}
 
-  @media (prefers-color-scheme: dark) {
-    color-scheme: dark;
-  }
+._form_error {
+  color: #f2453d;
+  font-size: 13px;
+  margin-top: 6px;
+}
+
+/* The markup uses a styled radio dot but we swap in a real checkbox for
+   the toggle UX — reuse the radio's checked style so Bootstrap's own
+   checkmark icon doesn't show through. */
+._social_login_form_check_input:checked[type="checkbox"],
+._social_registration_form_check_input:checked[type="checkbox"] {
+  background-image: none;
+}
+
+._compose_preview {
+  position: relative;
+  margin-top: 16px;
+  margin-bottom: 10px;
+}
+
+._compose_preview img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  max-height: 360px;
+  object-fit: cover;
+}
+
+._compose_preview_remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Checkbox instead of a dropdown — small enough to sit inline with the
+   icon buttons at every breakpoint, so it never needs responsive rules
+   of its own the way a full <select> would. */
+._compose_private_toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color7);
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+._compose_private_toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color5);
+  cursor: pointer;
+}
+
+._compose_private_toggle_mobile {
+  gap: 4px;
+  font-size: 11px;
+}
+
+._compose_private_toggle_mobile input {
+  width: 14px;
+  height: 14px;
+}
+
+._layout_swithing_btn_link {
+  padding: 0;
+}
+
+._layout_swithing_btn_round {
+  background: #fff;
+}
+
+/* These dropdowns stay mounted at opacity:0 instead of unmounting, so
+   block pointer events while hidden or they'll swallow clicks meant for
+   whatever's underneath. */
+._notification_dropdown:not(.show),
+._nav_profile_dropdown:not(.show),
+._feed_timeline_dropdown:not(.show) {
+  pointer-events: none;
+}
+
+._notification_dropdown:not(.show) {
+  height: 0 !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  border: none !important;
+}
+
+/* The base stylesheet gives the open panel a fixed calc(100vh - 90px)
+   height, which leaves a big empty gap below a short notification list.
+   Let it hug its content instead, still capped (and scrollable) so a
+   long list can't push the panel past the viewport. */
+._notification_dropdown.show {
+  height: auto;
+  max-height: calc(100vh - 90px);
+}
+
+._feed_inner_text_area {
+  overflow: hidden;
+  /* Its parent is a flex column with a fixed height. A flex item with
+     non-visible overflow gets an automatic min-height of 0 instead of its
+     content size, so the shrink algorithm was crushing this card flat
+     whenever the column ran taller than the viewport. Opting out of
+     shrinking keeps it at its content height. */
+  flex-shrink: 0;
+}
+
+/* The base stylesheet's global img{height:100%} stretches these inside
+   flex parents that don't have a matching fixed height — keep their
+   natural aspect ratio instead. */
+._feed_inner_text_area ._txt_img,
+._feed_inner_timeline_post_box_image ._post_img,
+._header_nav_profile_image ._nav_profile_img,
+._comment_img,
+._comment_img1,
+._box_ppl_img,
+._ppl_img,
+._nav_drop_img,
+._react_img,
+._react_img1,
+._public_mini_img,
+._notify_img {
+  height: auto;
+}
+
+._feed_inner_timeline_image ._time_img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Room for the stories arrow (right: -5px) without clipping it */
+._feed_inner_ppl_card {
+  overflow: visible;
+}
+
+._layout_middle_inner {
+  padding-top: 10px;
+  overflow: visible;
+}
+
+._feed_reaction._is_liked ._feed_inner_timeline_reaction_link,
+._reaction_like._is_liked {
+  color: #377dff;
+}
+
+._likers_pop {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid #eee;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  max-width: 240px;
+}
+
+._likers_pop li {
+  font-size: 13px;
+  color: #333;
+  padding: 3px 0;
+}
+
+._empty_feed {
+  text-align: center;
+  color: #888;
+  padding: 40px 0;
+}
+
+._reply_action {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #666;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+._reply_action._is_liked {
+  color: #377dff;
+}
+
+._feed_loading {
+  text-align: center;
+  color: #888;
+  padding: 32px 0;
 }
