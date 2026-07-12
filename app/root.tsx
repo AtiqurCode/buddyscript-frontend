@@ -8,9 +8,11 @@ import {
 } from "react-router";
 
 import type { Route } from "./+types/root";
-import "./app.css";
+import { AuthProvider } from "./lib/auth";
+import appStylesUrl from "./app.css?url";
 
 export const links: Route.LinksFunction = () => [
+  { rel: "icon", href: "/assets/images/logo-copy.svg" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   {
     rel: "preconnect",
@@ -19,8 +21,14 @@ export const links: Route.LinksFunction = () => [
   },
   {
     rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap",
+    href: "https://fonts.googleapis.com/css2?family=Poppins:wght@100;300;400;500;600;700;800&display=swap",
   },
+  { rel: "stylesheet", href: "/assets/css/bootstrap.min.css" },
+  { rel: "stylesheet", href: "/assets/css/common.css" },
+  { rel: "stylesheet", href: "/assets/css/main.css" },
+  { rel: "stylesheet", href: "/assets/css/responsive.css" },
+  // Must load last so our overrides win the cascade against the vendor CSS above.
+  { rel: "stylesheet", href: appStylesUrl },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -29,6 +37,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Buddy Script</title>
         <Meta />
         <Links />
       </head>
@@ -42,7 +51,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  return <Outlet />;
+  return (
+    <AuthProvider>
+      <Outlet />
+    </AuthProvider>
+  );
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
