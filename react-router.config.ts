@@ -1,7 +1,7 @@
 import type { Config } from "@react-router/dev/config";
 
 export default {
-  // Config options...
-  // Server-side render by default, to enable SPA mode set this to `false`
-  ssr: true,
+  // Rendered as an SPA: auth lives in the browser and the app talks to a
+  // separate Laravel API, so there is nothing to server-render.
+  ssr: false,
 } satisfies Config;
