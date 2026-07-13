@@ -26,7 +26,9 @@ backend is a separate Laravel API.
 - Posts render newest-first. Private posts are visible only to their author.
 - Like / unlike posts, comments and replies, with correct like state.
 - Comments and threaded replies.
-- "Who liked" — click a like count to see the list of people.
+- "Who liked" — posts show a stacked avatar preview (5 most recent, hover
+  for a name) plus the total count, embedded in the feed. For comments and
+  replies, click the like count to see the full list.
 - Header, sidebars, stories row and mobile nav reproduce the full layout,
   including elements outside the required feature set (Google sign-in
   buttons, notifications panel, stories, chat icon). Those are visual only —
@@ -37,7 +39,7 @@ backend is a separate Laravel API.
 ```
 app/
   lib/
-    api.ts      # In-memory mock of the backend API (the single seam to swap)
+    api.ts      # HTTP client for the Laravel API (the only module that fetches)
     auth.tsx    # Auth context, session persistence, <RequireAuth>
     types.ts    # Shared domain types
     time.ts     # "x minutes ago" helper
@@ -58,31 +60,47 @@ public/assets/  # Provided CSS, images and fonts
   was removed since nothing used it.
 - **SPA mode.** Auth lives in the browser and the app talks to a separate API,
   so there is nothing to server-render; `ssr` is disabled.
-- **`app/lib/api.ts` is the only place that "talks to the backend".** Right now
-  it holds seeded data in memory and returns Promises with the same shapes the
-  Laravel endpoints will return. Wiring the real API later means replacing those
-  function bodies with HTTP calls — components don't change.
+- **`app/lib/api.ts` is the only place that "talks to the backend".** It's a
+  thin `fetch` wrapper around the Laravel API (see `../Buddyscript-be`) —
+  every function maps to one endpoint in its `routes/api.php`, attaches the
+  Sanctum bearer token, and adapts the API's field names (`body`,
+  `image_url`, `likes_count`, snake_case user fields, cursor-paginated
+  `{data, meta}` envelopes) into the shapes the components use.
+- **Comments are fetched on demand, not embedded in the feed**, and only once
+  a post actually scrolls near the viewport (`lib/useInView.ts`, an
+  `IntersectionObserver` hook) — a feed of dozens of posts doesn't fire one
+  comments request per post the instant it mounts. The feed response does
+  embed a 5-liker preview per post (`liked_by`) so the avatar stack renders
+  without a follow-up request; the full liker list, and all of a comment's
+  or reply's likers, are still fetched on demand from
+  `GET /posts/{post}/likes` / `GET /comments/{comment}/likes`.
+- **In-flight `GET` requests are de-duped** (`lib/api.ts`'s `inFlightGets`
+  map, keyed by path) — two callers asking for the same resource at the same
+  instant (React Strict Mode's double-invoked effects in dev, or two
+  components independently wanting the same post) share one network request.
+- **Posts paginate with "Load more"**, backed by the API's cursor (not
+  page-number) pagination.
 - **Visibility toggle is a checkbox, not a dropdown.** A `<select>` needed its
   own responsive rules to avoid overflowing the composer at narrow widths; a
   small inline checkbox sidesteps that entirely.
-
-### Notes for the backend (Laravel)
-
-- Passwords must be hashed server-side (the mock keeps them in memory only).
-- For "millions of posts and reads", the feed should be paginated
-  (cursor/keyset on `created_at`), like counts denormalised, and visibility
-  filtering pushed into the query. `listPosts` is written to map cleanly onto a
-  paginated endpoint.
+- **Every user gets a distinct avatar.** The API deterministically assigns
+  one from a small pool of photos already bundled in the design assets
+  (see the backend's `User::avatarUrl()`), rather than every account
+  rendering the same placeholder image.
 
 ## Getting started
 
+Point the app at a running instance of the Laravel API (`../Buddyscript-be`)
+via `.env`:
+
 ```bash
+cp .env.example .env   # VITE_API_URL, defaults to https://buddyscript-be.test/api
 npm install
 npm run dev        # http://localhost:5173
 ```
 
-Seed accounts for the mock API: `karim@example.com` / `password` and
-`radovan@example.com` / `password`. You can also register a new account.
+Seed accounts (from the backend's `DatabaseSeeder`): `test@example.com` /
+`password`. You can also register a new account.
 
 ```bash
 npm run typecheck  # react-router typegen && tsc
