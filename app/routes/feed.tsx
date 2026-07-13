@@ -9,7 +9,7 @@ import LeftSidebar from "../components/feed/LeftSidebar";
 import RightSidebar from "../components/feed/RightSidebar";
 import StoriesBar from "../components/feed/StoriesBar";
 import CreatePost from "../components/feed/CreatePost";
-import PostCard, { type FeedActions } from "../components/feed/PostCard";
+import PostCard from "../components/feed/PostCard";
 import SwitchingButton from "../components/feed/SwitchingButton";
 
 export default function Feed() {
@@ -24,6 +24,8 @@ function FeedContent() {
   const { publicUser } = useAuth();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   // Dark mode is a plain class toggle on the layout root, not React state
   // the stylesheet reacts to — see _dark_wrapper in the base CSS.
   const [darkMode, setDarkMode] = useState(false);
@@ -32,31 +34,55 @@ function FeedContent() {
 
   useEffect(() => {
     let active = true;
-    api.listPosts(me.id).then((list) => {
-      if (active) {
-        setPosts(list);
-        setLoading(false);
-      }
+    api.listPosts().then(({ posts: page, nextCursor }) => {
+      if (!active) return;
+      setPosts(page);
+      setCursor(nextCursor);
+      setLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [me.id]);
-
-  const replacePost = useCallback((updated: Post) => {
-    setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
 
-  const actions: FeedActions = {
-    toggleLike: (postId) => api.togglePostLike(postId, me).then(replacePost),
-    addComment: (postId, text) => api.addComment(postId, me, text).then(replacePost),
-    addReply: (postId, commentId, text) =>
-      api.addReply(postId, commentId, me, text).then(replacePost),
-    toggleCommentLike: (postId, commentId) =>
-      api.toggleCommentLike(postId, commentId, me).then(replacePost),
-    toggleReplyLike: (postId, commentId, replyId) =>
-      api.toggleReplyLike(postId, commentId, replyId, me).then(replacePost),
-  };
+  async function loadMore() {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const { posts: page, nextCursor } = await api.listPosts(cursor);
+      setPosts((prev) => [...prev, ...page]);
+      setCursor(nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const toggleLike = useCallback(
+    (postId: number) => {
+      api.togglePostLike(postId).then(({ liked, likesCount }) => {
+        setPosts((prev) =>
+          prev.map((p) => {
+            if (p.id !== postId) return p;
+            // The toggle endpoint doesn't return an updated liker list, so
+            // patch the embedded preview locally instead of refetching.
+            const likedBy = liked
+              ? [me, ...p.likedBy.filter((u) => u.id !== me.id)].slice(0, 5)
+              : p.likedBy.filter((u) => u.id !== me.id);
+            return { ...p, likedByMe: liked, likesCount, likedBy };
+          }),
+        );
+      });
+    },
+    [me],
+  );
+
+  // comments_count only tracks top-level comments, so only bump it there —
+  // a reply shouldn't move this number.
+  const handleCommentAdded = useCallback((postId: number) => {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, commentsCount: p.commentsCount + 1 } : p)),
+    );
+  }, []);
 
   return (
     <div
@@ -95,14 +121,27 @@ function FeedContent() {
                     ) : posts.length === 0 ? (
                       <p className="_empty_feed">No posts yet. Be the first to share.</p>
                     ) : (
-                      posts.map((post) => (
-                        <PostCard
-                          key={post.id}
-                          post={post}
-                          currentUser={me}
-                          actions={actions}
-                        />
-                      ))
+                      <>
+                        {posts.map((post) => (
+                          <PostCard
+                            key={post.id}
+                            post={post}
+                            currentUser={me}
+                            onToggleLike={toggleLike}
+                            onCommentAdded={handleCommentAdded}
+                          />
+                        ))}
+                        {cursor && (
+                          <button
+                            type="button"
+                            className="_previous_comment_txt"
+                            onClick={loadMore}
+                            disabled={loadingMore}
+                          >
+                            {loadingMore ? "Loading..." : "Load more posts"}
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
