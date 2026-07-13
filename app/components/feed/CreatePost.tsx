@@ -11,11 +11,18 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB
 
 export default function CreatePost({ currentUser, onCreate }: CreatePostProps) {
   const [text, setText] = useState("");
-  const [image, setImage] = useState<string | undefined>();
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<Visibility>("public");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  function clearImage() {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+    setImageFile(null);
+    setImagePreview(null);
+  }
 
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -25,24 +32,26 @@ export default function CreatePost({ currentUser, onCreate }: CreatePostProps) {
       setError("Image must be smaller than 3 MB.");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setImage(reader.result as string);
-    reader.readAsDataURL(file);
+    clearImage();
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
   }
 
   async function handleSubmit() {
-    if (!text.trim() && !image) {
+    if (!text.trim() && !imageFile) {
       setError("Write something or add an image first.");
       return;
     }
     setError(null);
     setSubmitting(true);
     try {
-      const post = await api.createPost(currentUser, { text, image, visibility });
+      const post = await api.createPost({ text, image: imageFile, visibility });
       onCreate(post);
       setText("");
-      setImage(undefined);
+      clearImage();
       setVisibility("public");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setSubmitting(false);
     }
@@ -83,13 +92,13 @@ export default function CreatePost({ currentUser, onCreate }: CreatePostProps) {
           </div>
         </div>
 
-        {image && (
+        {imagePreview && (
           <div className="_compose_preview">
-            <img src={image} alt="Selected" />
+            <img src={imagePreview} alt="Selected" />
             <button
               type="button"
               className="_compose_preview_remove"
-              onClick={() => setImage(undefined)}
+              onClick={clearImage}
               aria-label="Remove image"
             >
               ×
