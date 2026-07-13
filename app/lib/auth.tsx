@@ -52,24 +52,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     api
       .userFromToken(token)
-      .then((restored) => setUser(restored))
+      .then((restored) => {
+        if (!restored) clearToken();
+        setUser(restored);
+      })
       .finally(() => setReady(true));
   }, []);
 
   const login = useCallback(async (creds: Credentials, remember: boolean) => {
     const { user: u, token } = await api.login(creds);
     writeToken(token, remember);
+    api.setAuthToken(token);
     setUser(u);
   }, []);
 
   const register = useCallback(async (input: RegisterInput) => {
     const { user: u, token } = await api.register(input);
     writeToken(token, true);
+    api.setAuthToken(token);
     setUser(u);
   }, []);
 
   const logout = useCallback(() => {
+    // Best-effort: revoke the token server-side, but don't block signing
+    // out locally if the request fails (e.g. the token already expired).
+    api.logout().catch(() => {});
     clearToken();
+    api.setAuthToken(null);
     setUser(null);
   }, []);
 

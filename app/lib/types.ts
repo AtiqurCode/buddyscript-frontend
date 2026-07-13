@@ -1,7 +1,7 @@
 export type Visibility = "public" | "private";
 
 export interface User {
-  id: string;
+  id: number;
   firstName: string;
   lastName: string;
   email: string;
@@ -10,37 +10,36 @@ export interface User {
 
 /** The subset of a user we attach to posts, comments and likes. */
 export interface PublicUser {
-  id: string;
+  id: number;
   name: string;
   avatar: string;
 }
 
 export interface Reply {
-  id: string;
+  id: number;
   author: PublicUser;
   text: string;
   createdAt: number;
-  likes: PublicUser[];
+  likesCount: number;
+  likedByMe: boolean;
 }
 
-export interface Comment {
-  id: string;
-  author: PublicUser;
-  text: string;
-  createdAt: number;
-  likes: PublicUser[];
+export interface Comment extends Reply {
   replies: Reply[];
 }
 
 export interface Post {
-  id: string;
+  id: number;
   author: PublicUser;
   text: string;
   image?: string;
   visibility: Visibility;
   createdAt: number;
-  likes: PublicUser[];
-  comments: Comment[];
+  likesCount: number;
+  commentsCount: number;
+  likedByMe: boolean;
+  /** Preview of who liked (most recent 5) — embedded with the post, not the full list. */
+  likedBy: PublicUser[];
 }
 
 export interface Credentials {
