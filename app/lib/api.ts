@@ -16,7 +16,9 @@ import type {
  * the HTTP/JSON details (headers, wrapping, field names) stay out of the UI.
  */
 
-const API_BASE = (import.meta.env.VITE_API_URL ?? "https://buddyscript-be.test/api").replace(
+// Vite inlines this at build time — set VITE_API_URL (or API_URL) in Netlify
+// Site settings → Environment variables, then trigger a new deploy.
+const API_BASE = (import.meta.env.VITE_API_URL || "https://buddyscript-be.test/api").replace(
   /\/$/,
   "",
 );

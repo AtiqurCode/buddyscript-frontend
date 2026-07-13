@@ -1,0 +1,9 @@
+[build]
+  command = "npm run build"
+  publish = "build/client"
+
+# Required for client-side routing (SPA).
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
