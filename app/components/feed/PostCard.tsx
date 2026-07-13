@@ -1,29 +1,55 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import * as api from "../../lib/api";
 import type { Comment, Post, PublicUser, Reply } from "../../lib/types";
 import { timeAgo } from "../../lib/time";
+import { useInView } from "../../lib/useInView";
 import CommentInput from "./CommentInput";
-
-export interface FeedActions {
-  toggleLike: (postId: string) => void;
-  addComment: (postId: string, text: string) => Promise<void>;
-  addReply: (postId: string, commentId: string, text: string) => Promise<void>;
-  toggleCommentLike: (postId: string, commentId: string) => void;
-  toggleReplyLike: (postId: string, commentId: string, replyId: string) => void;
-}
 
 interface PostCardProps {
   post: Post;
   currentUser: PublicUser;
-  actions: FeedActions;
+  onToggleLike: (postId: number) => void;
+  onCommentAdded: (postId: number) => void;
 }
 
-const likedByMe = (likes: PublicUser[], userId: string) =>
-  likes.some((l) => l.id === userId);
+/** Handlers for the comment/reply tree, local to one post's card. */
+interface CommentActions {
+  addReply: (commentId: number, text: string) => Promise<void>;
+  toggleCommentLike: (commentId: number) => void;
+  toggleReplyLike: (commentId: number, replyId: number) => void;
+}
 
-/** Thumb + heart icons and a count that reveals who liked, on click. */
-function Reactions({ likes }: { likes: PublicUser[] }) {
+/**
+ * Thumb + heart icons and a count that reveals who liked, on click. The
+ * liker list isn't sent with every comment/post — it's fetched on demand
+ * the first time the count is opened, then cached for the rest of this
+ * card's lifetime.
+ */
+function Reactions({
+  count,
+  fetchLikers,
+}: {
+  count: number;
+  fetchLikers: () => Promise<PublicUser[]>;
+}) {
   const [open, setOpen] = useState(false);
-  if (likes.length === 0) return null;
+  const [likers, setLikers] = useState<PublicUser[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  if (count === 0) return null;
+
+  async function toggleOpen() {
+    const next = !open;
+    setOpen(next);
+    if (next && likers === null) {
+      setLoading(true);
+      try {
+        setLikers(await fetchLikers());
+      } finally {
+        setLoading(false);
+      }
+    }
+  }
 
   return (
     <div className="_total_reactions">
@@ -62,12 +88,13 @@ function Reactions({ likes }: { likes: PublicUser[] }) {
       <span
         className="_total cursor-pointer"
         style={{ position: "relative" }}
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggleOpen}
       >
-        {likes.length}
+        {count}
         {open && (
           <ul className="_likers_pop" style={{ position: "absolute", zIndex: 5 }}>
-            {likes.map((l) => (
+            {loading && <li>Loading...</li>}
+            {likers?.map((l) => (
               <li key={l.id}>{l.name}</li>
             ))}
           </ul>
@@ -79,18 +106,13 @@ function Reactions({ likes }: { likes: PublicUser[] }) {
 
 function ReplyRow({
   reply,
-  postId,
   commentId,
-  currentUser,
   actions,
 }: {
   reply: Reply;
-  postId: string;
-  commentId: string;
-  currentUser: PublicUser;
-  actions: FeedActions;
+  commentId: number;
+  actions: CommentActions;
 }) {
-  const mine = likedByMe(reply.likes, currentUser.id);
   return (
     <div className="_comment_main">
       <div className="_comment_image">
@@ -108,17 +130,20 @@ function ReplyRow({
               <span>{reply.text}</span>
             </p>
           </div>
-          <Reactions likes={reply.likes} />
+          <Reactions
+            count={reply.likesCount}
+            fetchLikers={() => api.listCommentLikers(reply.id)}
+          />
           <div className="_comment_reply">
             <div className="_comment_reply_num">
               <ul className="_comment_reply_list">
                 <li>
                   <button
                     type="button"
-                    className={`_reply_action ${mine ? "_is_liked" : ""}`}
-                    onClick={() => actions.toggleReplyLike(postId, commentId, reply.id)}
+                    className={`_reply_action ${reply.likedByMe ? "_is_liked" : ""}`}
+                    onClick={() => actions.toggleReplyLike(commentId, reply.id)}
                   >
-                    {mine ? "Liked" : "Like"}
+                    {reply.likedByMe ? "Liked" : "Like"}
                   </button>
                 </li>
                 <li>
@@ -138,17 +163,14 @@ function ReplyRow({
 
 function CommentRow({
   comment,
-  postId,
   currentUser,
   actions,
 }: {
   comment: Comment;
-  postId: string;
   currentUser: PublicUser;
-  actions: FeedActions;
+  actions: CommentActions;
 }) {
   const [replying, setReplying] = useState(false);
-  const mine = likedByMe(comment.likes, currentUser.id);
 
   return (
     <div className="_comment_main">
@@ -167,17 +189,20 @@ function CommentRow({
               <span>{comment.text}</span>
             </p>
           </div>
-          <Reactions likes={comment.likes} />
+          <Reactions
+            count={comment.likesCount}
+            fetchLikers={() => api.listCommentLikers(comment.id)}
+          />
           <div className="_comment_reply">
             <div className="_comment_reply_num">
               <ul className="_comment_reply_list">
                 <li>
                   <button
                     type="button"
-                    className={`_reply_action ${mine ? "_is_liked" : ""}`}
-                    onClick={() => actions.toggleCommentLike(postId, comment.id)}
+                    className={`_reply_action ${comment.likedByMe ? "_is_liked" : ""}`}
+                    onClick={() => actions.toggleCommentLike(comment.id)}
                   >
-                    {mine ? "Liked" : "Like"}
+                    {comment.likedByMe ? "Liked" : "Like"}
                   </button>
                 </li>
                 <li>
@@ -201,14 +226,7 @@ function CommentRow({
         </div>
 
         {comment.replies.map((reply) => (
-          <ReplyRow
-            key={reply.id}
-            reply={reply}
-            postId={postId}
-            commentId={comment.id}
-            currentUser={currentUser}
-            actions={actions}
-          />
+          <ReplyRow key={reply.id} reply={reply} commentId={comment.id} actions={actions} />
         ))}
 
         {replying && (
@@ -216,7 +234,7 @@ function CommentRow({
             currentUser={currentUser}
             placeholder="Write a reply"
             onSubmit={async (text) => {
-              await actions.addReply(postId, comment.id, text);
+              await actions.addReply(comment.id, text);
               setReplying(false);
             }}
           />
@@ -306,19 +324,81 @@ const postMenuItems = [
   },
 ];
 
-export default function PostCard({ post, currentUser, actions }: PostCardProps) {
+export default function PostCard({
+  post,
+  currentUser,
+  onToggleLike,
+  onCommentAdded,
+}: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const iLiked = likedByMe(post.likes, currentUser.id);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const { ref: cardRef, inView } = useInView<HTMLDivElement>();
+
+  // Comments aren't embedded in the feed response — each card fetches its
+  // own, the same way the API serves them (on demand, per post). Gated on
+  // `inView` so a feed of many posts doesn't fire one comments request per
+  // post the instant it mounts — only posts actually scrolled near the
+  // viewport ever ask for theirs.
+  useEffect(() => {
+    if (!inView) return;
+    let active = true;
+    api.listComments(post.id).then((list) => {
+      if (active) setComments(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [post.id, inView]);
+
+  async function handleAddComment(text: string) {
+    const comment = await api.addComment(post.id, text);
+    setComments((prev) => [...prev, comment]);
+    onCommentAdded(post.id);
+  }
+
+  const commentActions: CommentActions = {
+    addReply: async (commentId, text) => {
+      const reply = await api.addReply(commentId, text);
+      setComments((prev) =>
+        prev.map((c) => (c.id === commentId ? { ...c, replies: [...c.replies, reply] } : c)),
+      );
+    },
+    toggleCommentLike: (commentId) => {
+      api.toggleCommentLike(commentId).then(({ liked, likesCount }) => {
+        setComments((prev) =>
+          prev.map((c) => (c.id === commentId ? { ...c, likedByMe: liked, likesCount } : c)),
+        );
+      });
+    },
+    toggleReplyLike: (commentId, replyId) => {
+      api.toggleCommentLike(replyId).then(({ liked, likesCount }) => {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === commentId
+              ? {
+                  ...c,
+                  replies: c.replies.map((r) =>
+                    r.id === replyId ? { ...r, likedByMe: liked, likesCount } : r,
+                  ),
+                }
+              : c,
+          ),
+        );
+      });
+    },
+  };
 
   // Show only the last 2 comments until "View N previous" is clicked, same
   // as a typical Facebook-style thread — newest comments stay visible.
-  const hiddenCount = Math.max(0, post.comments.length - 2);
-  const visibleComments =
-    showAll || hiddenCount === 0 ? post.comments : post.comments.slice(-2);
+  const hiddenCount = Math.max(0, comments.length - 2);
+  const visibleComments = showAll || hiddenCount === 0 ? comments : comments.slice(-2);
 
   return (
-    <div className="_feed_inner_timeline_post_area _b_radious6 _padd_b24 _padd_t24 _mar_b16">
+    <div
+      ref={cardRef}
+      className="_feed_inner_timeline_post_area _b_radious6 _padd_b24 _padd_t24 _mar_b16"
+    >
       <div className="_feed_inner_timeline_content _padd_r24 _padd_l24">
         <div className="_feed_inner_timeline_post_top">
           <div className="_feed_inner_timeline_post_box">
@@ -381,34 +461,28 @@ export default function PostCard({ post, currentUser, actions }: PostCardProps) 
 
       <div className="_feed_inner_timeline_total_reacts _padd_r24 _padd_l24 _mar_b26">
         <div className="_feed_inner_timeline_total_reacts_image">
-          {post.likes.length > 0 && (
+          {post.likesCount > 0 && (
             <>
-              <img src="/assets/images/react_img1.png" alt="" className="_react_img1" />
-              <img src="/assets/images/react_img2.png" alt="" className="_react_img" />
-              <img
-                src="/assets/images/react_img3.png"
-                alt=""
-                className="_react_img _rect_img_mbl_none"
-              />
-              <img
-                src="/assets/images/react_img4.png"
-                alt=""
-                className="_react_img _rect_img_mbl_none"
-              />
-              <img
-                src="/assets/images/react_img5.png"
-                alt=""
-                className="_react_img _rect_img_mbl_none"
-              />
-              <p className="_feed_inner_timeline_total_reacts_para">{post.likes.length}</p>
+              {post.likedBy.map((liker, i) => (
+                <img
+                  key={liker.id}
+                  src={liker.avatar}
+                  alt={liker.name}
+                  title={liker.name}
+                  className={`${i === 0 ? "_react_img1" : "_react_img"}${
+                    i >= 2 ? " _rect_img_mbl_none" : ""
+                  }`}
+                />
+              ))}
+              <p className="_feed_inner_timeline_total_reacts_para">{post.likesCount}</p>
             </>
           )}
         </div>
         <div className="_feed_inner_timeline_total_reacts_txt">
           <p className="_feed_inner_timeline_total_reacts_para1">
             <a href="#0">
-              <span>{post.comments.length}</span> Comment
-              {post.comments.length === 1 ? "" : "s"}
+              <span>{post.commentsCount}</span> Comment
+              {post.commentsCount === 1 ? "" : "s"}
             </a>
           </p>
           <p className="_feed_inner_timeline_total_reacts_para2">
@@ -421,9 +495,9 @@ export default function PostCard({ post, currentUser, actions }: PostCardProps) 
         <button
           type="button"
           className={`_feed_inner_timeline_reaction_emoji _feed_reaction${
-            iLiked ? " _feed_reaction_active" : ""
+            post.likedByMe ? " _feed_reaction_active" : ""
           }`}
-          onClick={() => actions.toggleLike(post.id)}
+          onClick={() => onToggleLike(post.id)}
         >
           <span className="_feed_inner_timeline_reaction_link">
             <span>
@@ -450,7 +524,7 @@ export default function PostCard({ post, currentUser, actions }: PostCardProps) 
               </svg>{" "}
               {/* Single reaction type, shown as "Haha" once active — there's
                   no separate emoji picker, just like/unlike under the hood. */}
-              {iLiked ? "Haha" : "Like"}
+              {post.likedByMe ? "Haha" : "Like"}
             </span>
           </span>
         </button>
@@ -504,10 +578,7 @@ export default function PostCard({ post, currentUser, actions }: PostCardProps) 
       </div>
 
       <div className="_feed_inner_timeline_cooment_area">
-        <CommentInput
-          currentUser={currentUser}
-          onSubmit={(text) => actions.addComment(post.id, text)}
-        />
+        <CommentInput currentUser={currentUser} onSubmit={handleAddComment} />
       </div>
 
       <div className="_timline_comment_main">
@@ -526,9 +597,8 @@ export default function PostCard({ post, currentUser, actions }: PostCardProps) 
           <CommentRow
             key={comment.id}
             comment={comment}
-            postId={post.id}
             currentUser={currentUser}
-            actions={actions}
+            actions={commentActions}
           />
         ))}
       </div>
