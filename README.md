@@ -29,6 +29,9 @@ backend is a separate Laravel API.
 - "Who liked" — posts show a stacked avatar preview (5 most recent, hover
   for a name) plus the total count, embedded in the feed. For comments and
   replies, click the like count to see the full list.
+- Each post shows its single latest comment for free; "view previous
+  comments" loads older ones a page at a time, and a comment's replies
+  load only once that comment's expanded.
 - Header, sidebars, stories row and mobile nav reproduce the full layout,
   including elements outside the required feature set (Google sign-in
   buttons, notifications panel, stories, chat icon). Those are visual only —
@@ -66,14 +69,15 @@ public/assets/  # Provided CSS, images and fonts
   Sanctum bearer token, and adapts the API's field names (`body`,
   `image_url`, `likes_count`, snake_case user fields, cursor-paginated
   `{data, meta}` envelopes) into the shapes the components use.
-- **Comments are fetched on demand, not embedded in the feed**, and only once
-  a post actually scrolls near the viewport (`lib/useInView.ts`, an
-  `IntersectionObserver` hook) — a feed of dozens of posts doesn't fire one
-  comments request per post the instant it mounts. The feed response does
-  embed a 5-liker preview per post (`liked_by`) so the avatar stack renders
-  without a follow-up request; the full liker list, and all of a comment's
-  or reply's likers, are still fetched on demand from
-  `GET /posts/{post}/likes` / `GET /comments/{comment}/likes`.
+- **A post's feed entry is mostly self-contained.** It embeds a 5-liker
+  avatar preview (`liked_by`) and its single latest top-level comment
+  (`latestComment`), so a card renders with something to show and nothing
+  to wait on. Everything past that is pulled in only on request: "view
+  previous comments" pages through `GET /posts/{post}/comments`, expanding
+  a comment's replies calls `GET /comments/{comment}/replies`, and a full
+  liker list — for a post, a comment, or a reply — only loads when someone
+  clicks a like count. A feed of dozens of posts never fires a request for
+  content nobody's asked to see yet.
 - **In-flight `GET` requests are de-duped** (`lib/api.ts`'s `inFlightGets`
   map, keyed by path) — two callers asking for the same resource at the same
   instant (React Strict Mode's double-invoked effects in dev, or two
@@ -106,3 +110,12 @@ Seed accounts (from the backend's `DatabaseSeeder`): `test@example.com` /
 npm run typecheck  # react-router typegen && tsc
 npm run build      # production build (build/client)
 ```
+
+## Deployment
+
+Live at `https://buddyscripts.netlify.app`, on Netlify (`netlify.toml`:
+`npm run build`, publishes `build/client`, all routes rewritten to
+`/index.html` since this is a client-side-routed SPA). `VITE_API_URL` is
+set in Netlify's site environment variables, pointing at the live API —
+Vite inlines it at build time, so changing it needs a new deploy, not just
+a restart.
