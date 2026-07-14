@@ -7,8 +7,10 @@ export default function Login() {
   const { login, user, ready } = useAuth();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  // Prefilled with the seeded test account so a reviewer can just hit
+  // "Login now" without having to look up credentials first.
+  const [email, setEmail] = useState("test@example.com");
+  const [password, setPassword] = useState("password");
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
