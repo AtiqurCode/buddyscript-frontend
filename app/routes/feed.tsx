@@ -12,6 +12,39 @@ import CreatePost from "../components/feed/CreatePost";
 import PostCard from "../components/feed/PostCard";
 import SwitchingButton from "../components/feed/SwitchingButton";
 
+/** Flips a post's like state locally — applying it twice is its own inverse,
+ *  which is what makes it reusable for both the optimistic update and its
+ *  rollback if the request fails. */
+function flipPostLike(post: Post, me: PublicUser): Post {
+  const likedByMe = !post.likedByMe;
+  const likesCount = post.likesCount + (likedByMe ? 1 : -1);
+  const likedBy = likedByMe
+    ? [me, ...post.likedBy.filter((u) => u.id !== me.id)].slice(0, 5)
+    : post.likedBy.filter((u) => u.id !== me.id);
+  return { ...post, likedByMe, likesCount, likedBy };
+}
+
+/** Placeholder card shown while the first page of posts is loading, so the
+ *  feed has something to paint immediately instead of a blank gap. */
+function PostSkeleton() {
+  return (
+    <div className="_feed_inner_timeline_post_area _b_radious6 _padd_b24 _padd_t24 _mar_b16 _skeleton_post">
+      <div className="_padd_r24 _padd_l24">
+        <div className="_skeleton_row">
+          <div className="_skeleton_block _skeleton_avatar" />
+          <div>
+            <div className="_skeleton_block _skeleton_line" style={{ width: 140 }} />
+            <div className="_skeleton_block _skeleton_line" style={{ width: 80, height: 10 }} />
+          </div>
+        </div>
+        <div className="_skeleton_block _skeleton_line" style={{ width: "90%", marginTop: 16 }} />
+        <div className="_skeleton_block _skeleton_line" style={{ width: "60%" }} />
+        <div className="_skeleton_block" style={{ height: 220, marginTop: 16, borderRadius: 8 }} />
+      </div>
+    </div>
+  );
+}
+
 export default function Feed() {
   return (
     <RequireAuth>
@@ -57,30 +90,31 @@ function FeedContent() {
     }
   }
 
+  // Flips the like state immediately (optimistic), then reconciles with the
+  // server's numbers once the request resolves, or undoes the flip if it fails.
   const toggleLike = useCallback(
     (postId: number) => {
-      api.togglePostLike(postId).then(({ liked, likesCount }) => {
-        setPosts((prev) =>
-          prev.map((p) => {
-            if (p.id !== postId) return p;
-            // The toggle endpoint doesn't return an updated liker list, so
-            // patch the embedded preview locally instead of refetching.
-            const likedBy = liked
-              ? [me, ...p.likedBy.filter((u) => u.id !== me.id)].slice(0, 5)
-              : p.likedBy.filter((u) => u.id !== me.id);
-            return { ...p, likedByMe: liked, likesCount, likedBy };
-          }),
-        );
-      });
+      setPosts((prev) => prev.map((p) => (p.id === postId ? flipPostLike(p, me) : p)));
+      api
+        .togglePostLike(postId)
+        .then(({ liked, likesCount }) => {
+          setPosts((prev) =>
+            prev.map((p) => (p.id === postId ? { ...p, likedByMe: liked, likesCount } : p)),
+          );
+        })
+        .catch(() => {
+          setPosts((prev) => prev.map((p) => (p.id === postId ? flipPostLike(p, me) : p)));
+        });
     },
     [me],
   );
 
   // comments_count only tracks top-level comments, so only bump it there —
-  // a reply shouldn't move this number.
-  const handleCommentAdded = useCallback((postId: number) => {
+  // a reply shouldn't move this number. PostCard passes delta -1 to roll
+  // back its own optimistic comment if the add request fails.
+  const handleCommentAdded = useCallback((postId: number, delta: number = 1) => {
     setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, commentsCount: p.commentsCount + 1 } : p)),
+      prev.map((p) => (p.id === postId ? { ...p, commentsCount: p.commentsCount + delta } : p)),
     );
   }, []);
 
@@ -117,7 +151,11 @@ function FeedContent() {
                     />
 
                     {loading ? (
-                      <p className="_feed_loading">Loading posts...</p>
+                      <>
+                        <PostSkeleton />
+                        <PostSkeleton />
+                        <PostSkeleton />
+                      </>
                     ) : posts.length === 0 ? (
                       <p className="_empty_feed">No posts yet. Be the first to share.</p>
                     ) : (

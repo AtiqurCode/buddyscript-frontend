@@ -1,15 +1,21 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import * as api from "../../lib/api";
 import type { Comment, Post, PublicUser, Reply } from "../../lib/types";
 import { timeAgo } from "../../lib/time";
-import { useInView } from "../../lib/useInView";
 import CommentInput from "./CommentInput";
 
 interface PostCardProps {
   post: Post;
   currentUser: PublicUser;
   onToggleLike: (postId: number) => void;
-  onCommentAdded: (postId: number) => void;
+  onCommentAdded: (postId: number, delta?: number) => void;
+}
+
+/** One comment's lazily-loaded replies, keyed by comment id in PostCard's state. */
+interface ReplyThread {
+  replies: Reply[];
+  cursor: string | null;
+  loading: boolean;
 }
 
 /** Handlers for the comment/reply tree, local to one post's card. */
@@ -17,6 +23,16 @@ interface CommentActions {
   addReply: (commentId: number, text: string) => Promise<void>;
   toggleCommentLike: (commentId: number) => void;
   toggleReplyLike: (commentId: number, replyId: number) => void;
+  repliesFor: (commentId: number) => ReplyThread | undefined;
+  onToggleReplies: (commentId: number) => void;
+  onLoadMoreReplies: (commentId: number) => void;
+}
+
+/** Flips a like/unlike locally — applying it twice is its own inverse, which
+ *  is what makes it reusable for both the optimistic update and its rollback. */
+function flipLike<T extends { likedByMe: boolean; likesCount: number }>(item: T): T {
+  const likedByMe = !item.likedByMe;
+  return { ...item, likedByMe, likesCount: item.likesCount + (likedByMe ? 1 : -1) };
 }
 
 /**
@@ -116,7 +132,12 @@ function ReplyRow({
   return (
     <div className="_comment_main">
       <div className="_comment_image">
-        <img src={reply.author.avatar} alt={reply.author.name} className="_comment_img1" />
+        <img
+          src={reply.author.avatar}
+          alt={reply.author.name}
+          className="_comment_img1"
+          loading="lazy"
+        />
       </div>
       <div className="_comment_area">
         <div className="_comment_details">
@@ -171,11 +192,17 @@ function CommentRow({
   actions: CommentActions;
 }) {
   const [replying, setReplying] = useState(false);
+  const thread = actions.repliesFor(comment.id);
 
   return (
     <div className="_comment_main">
       <div className="_comment_image">
-        <img src={comment.author.avatar} alt={comment.author.name} className="_comment_img1" />
+        <img
+          src={comment.author.avatar}
+          alt={comment.author.name}
+          className="_comment_img1"
+          loading="lazy"
+        />
       </div>
       <div className="_comment_area">
         <div className="_comment_details">
@@ -225,9 +252,36 @@ function CommentRow({
           </div>
         </div>
 
-        {comment.replies.map((reply) => (
+        {/* Replies aren't sent with the comment — only a count. They only
+            load once expanded, via GET /comments/{id}/replies. */}
+        {!thread && comment.replyCount > 0 && (
+          <div className="_previous_comment">
+            <button
+              type="button"
+              className="_previous_comment_txt"
+              onClick={() => actions.onToggleReplies(comment.id)}
+            >
+              View {comment.replyCount} {comment.replyCount === 1 ? "reply" : "replies"}
+            </button>
+          </div>
+        )}
+
+        {thread?.replies.map((reply) => (
           <ReplyRow key={reply.id} reply={reply} commentId={comment.id} actions={actions} />
         ))}
+
+        {thread && thread.cursor && (
+          <div className="_previous_comment">
+            <button
+              type="button"
+              className="_previous_comment_txt"
+              onClick={() => actions.onLoadMoreReplies(comment.id)}
+              disabled={thread.loading}
+            >
+              {thread.loading ? "Loading..." : "View more replies"}
+            </button>
+          </div>
+        )}
 
         {replying && (
           <CommentInput
@@ -331,74 +385,169 @@ export default function PostCard({
   onCommentAdded,
 }: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const [comments, setComments] = useState<Comment[]>([]);
-  const { ref: cardRef, inView } = useInView<HTMLDivElement>();
 
-  // Comments aren't embedded in the feed response — each card fetches its
-  // own, the same way the API serves them (on demand, per post). Gated on
-  // `inView` so a feed of many posts doesn't fire one comments request per
-  // post the instant it mounts — only posts actually scrolled near the
-  // viewport ever ask for theirs.
-  useEffect(() => {
-    if (!inView) return;
-    let active = true;
-    api.listComments(post.id).then((list) => {
-      if (active) setComments(list);
-    });
-    return () => {
-      active = false;
-    };
-  }, [post.id, inView]);
+  // Seeded from the single latest comment embedded in the feed response —
+  // no request needed just to show it. Grows (oldest-first) as "view
+  // previous comments" loads more, or as new comments are added below.
+  const [comments, setComments] = useState<Comment[]>(post.latestComment ? [post.latestComment] : []);
+  const [commentsCursor, setCommentsCursor] = useState<string | null>(null);
+  const [hasMorePrevious, setHasMorePrevious] = useState(post.commentsCount > comments.length);
+  const [loadingComments, setLoadingComments] = useState(false);
+
+  const [repliesByComment, setRepliesByComment] = useState<Record<number, ReplyThread>>({});
+
+  async function loadPreviousComments() {
+    if (loadingComments || !hasMorePrevious) return;
+    setLoadingComments(true);
+    try {
+      const { comments: page, nextCursor } = await api.listComments(post.id, commentsCursor);
+      setComments((prev) => {
+        const known = new Set(prev.map((c) => c.id));
+        // The API returns newest-first; only the ones not already shown
+        // (the pinned latest one duplicates into the first page) go in,
+        // reversed to oldest-first and prepended above what's shown.
+        const fresh = page.filter((c) => !known.has(c.id)).reverse();
+        return [...fresh, ...prev];
+      });
+      setCommentsCursor(nextCursor);
+      setHasMorePrevious(nextCursor !== null);
+    } finally {
+      setLoadingComments(false);
+    }
+  }
 
   async function handleAddComment(text: string) {
-    const comment = await api.addComment(post.id, text);
-    setComments((prev) => [...prev, comment]);
+    const tempId = -Date.now();
+    const optimistic: Comment = {
+      id: tempId,
+      author: currentUser,
+      text,
+      createdAt: Date.now(),
+      likesCount: 0,
+      likedByMe: false,
+      replyCount: 0,
+    };
+    setComments((prev) => [...prev, optimistic]);
     onCommentAdded(post.id);
+    try {
+      const comment = await api.addComment(post.id, text);
+      setComments((prev) => prev.map((c) => (c.id === tempId ? comment : c)));
+    } catch (err) {
+      setComments((prev) => prev.filter((c) => c.id !== tempId));
+      onCommentAdded(post.id, -1);
+      throw err;
+    }
   }
 
   const commentActions: CommentActions = {
     addReply: async (commentId, text) => {
-      const reply = await api.addReply(commentId, text);
+      const tempId = -Date.now();
+      const optimistic: Reply = {
+        id: tempId,
+        author: currentUser,
+        text,
+        createdAt: Date.now(),
+        likesCount: 0,
+        likedByMe: false,
+      };
       setComments((prev) =>
-        prev.map((c) => (c.id === commentId ? { ...c, replies: [...c.replies, reply] } : c)),
+        prev.map((c) => (c.id === commentId ? { ...c, replyCount: c.replyCount + 1 } : c)),
       );
+      setRepliesByComment((prev) => {
+        const thread = prev[commentId];
+        return {
+          ...prev,
+          [commentId]: thread
+            ? { ...thread, replies: [...thread.replies, optimistic] }
+            : { replies: [optimistic], cursor: null, loading: false },
+        };
+      });
+      try {
+        const reply = await api.addReply(commentId, text);
+        setRepliesByComment((prev) => {
+          const thread = prev[commentId];
+          if (!thread) return prev;
+          return {
+            ...prev,
+            [commentId]: {
+              ...thread,
+              replies: thread.replies.map((r) => (r.id === tempId ? reply : r)),
+            },
+          };
+        });
+      } catch (err) {
+        setComments((prev) =>
+          prev.map((c) => (c.id === commentId ? { ...c, replyCount: c.replyCount - 1 } : c)),
+        );
+        setRepliesByComment((prev) => {
+          const thread = prev[commentId];
+          if (!thread) return prev;
+          return { ...prev, [commentId]: { ...thread, replies: thread.replies.filter((r) => r.id !== tempId) } };
+        });
+        throw err;
+      }
     },
     toggleCommentLike: (commentId) => {
-      api.toggleCommentLike(commentId).then(({ liked, likesCount }) => {
-        setComments((prev) =>
-          prev.map((c) => (c.id === commentId ? { ...c, likedByMe: liked, likesCount } : c)),
-        );
-      });
+      setComments((prev) => prev.map((c) => (c.id === commentId ? flipLike(c) : c)));
+      api
+        .toggleCommentLike(commentId)
+        .then(({ liked, likesCount }) => {
+          setComments((prev) =>
+            prev.map((c) => (c.id === commentId ? { ...c, likedByMe: liked, likesCount } : c)),
+          );
+        })
+        .catch(() => {
+          setComments((prev) => prev.map((c) => (c.id === commentId ? flipLike(c) : c)));
+        });
     },
     toggleReplyLike: (commentId, replyId) => {
-      api.toggleCommentLike(replyId).then(({ liked, likesCount }) => {
-        setComments((prev) =>
-          prev.map((c) =>
-            c.id === commentId
-              ? {
-                  ...c,
-                  replies: c.replies.map((r) =>
-                    r.id === replyId ? { ...r, likedByMe: liked, likesCount } : r,
-                  ),
-                }
-              : c,
-          ),
-        );
+      const patch = (updater: (r: Reply) => Reply) =>
+        setRepliesByComment((prev) => {
+          const thread = prev[commentId];
+          if (!thread) return prev;
+          return {
+            ...prev,
+            [commentId]: {
+              ...thread,
+              replies: thread.replies.map((r) => (r.id === replyId ? updater(r) : r)),
+            },
+          };
+        });
+
+      patch(flipLike);
+      api
+        .toggleCommentLike(replyId)
+        .then(({ liked, likesCount }) => {
+          patch((r) => ({ ...r, likedByMe: liked, likesCount }));
+        })
+        .catch(() => {
+          patch(flipLike);
+        });
+    },
+    repliesFor: (commentId) => repliesByComment[commentId],
+    onToggleReplies: (commentId) => {
+      setRepliesByComment((prev) => ({ ...prev, [commentId]: { replies: [], cursor: null, loading: true } }));
+      api.listReplies(commentId).then(({ replies, nextCursor }) => {
+        setRepliesByComment((prev) => ({ ...prev, [commentId]: { replies, cursor: nextCursor, loading: false } }));
+      });
+    },
+    onLoadMoreReplies: (commentId) => {
+      const thread = repliesByComment[commentId];
+      if (!thread || thread.loading || !thread.cursor) return;
+      setRepliesByComment((prev) => ({ ...prev, [commentId]: { ...thread, loading: true } }));
+      api.listReplies(commentId, thread.cursor).then(({ replies, nextCursor }) => {
+        setRepliesByComment((prev) => ({
+          ...prev,
+          [commentId]: { replies: [...thread.replies, ...replies], cursor: nextCursor, loading: false },
+        }));
       });
     },
   };
 
-  // Show only the last 2 comments until "View N previous" is clicked, same
-  // as a typical Facebook-style thread — newest comments stay visible.
-  const hiddenCount = Math.max(0, comments.length - 2);
-  const visibleComments = showAll || hiddenCount === 0 ? comments : comments.slice(-2);
+  const hiddenCount = Math.max(0, post.commentsCount - comments.length);
 
   return (
-    <div
-      ref={cardRef}
-      className="_feed_inner_timeline_post_area _b_radious6 _padd_b24 _padd_t24 _mar_b16"
-    >
+    <div className="_feed_inner_timeline_post_area _b_radious6 _padd_b24 _padd_t24 _mar_b16">
       <div className="_feed_inner_timeline_content _padd_r24 _padd_l24">
         <div className="_feed_inner_timeline_post_top">
           <div className="_feed_inner_timeline_post_box">
@@ -454,7 +603,7 @@ export default function PostCard({
         {post.text && <h4 className="_feed_inner_timeline_post_title">{post.text}</h4>}
         {post.image && (
           <div className="_feed_inner_timeline_image">
-            <img src={post.image} alt="" className="_time_img" />
+            <img src={post.image} alt="" className="_time_img" loading="lazy" />
           </div>
         )}
       </div>
@@ -469,6 +618,7 @@ export default function PostCard({
                   src={liker.avatar}
                   alt={liker.name}
                   title={liker.name}
+                  loading="lazy"
                   className={`${i === 0 ? "_react_img1" : "_react_img"}${
                     i >= 2 ? " _rect_img_mbl_none" : ""
                   }`}
@@ -582,18 +732,21 @@ export default function PostCard({
       </div>
 
       <div className="_timline_comment_main">
-        {hiddenCount > 0 && !showAll && (
+        {hasMorePrevious && (
           <div className="_previous_comment">
             <button
               type="button"
               className="_previous_comment_txt"
-              onClick={() => setShowAll(true)}
+              onClick={loadPreviousComments}
+              disabled={loadingComments}
             >
-              View {hiddenCount} previous comment{hiddenCount === 1 ? "" : "s"}
+              {loadingComments
+                ? "Loading..."
+                : `View ${hiddenCount} previous comment${hiddenCount === 1 ? "" : "s"}`}
             </button>
           </div>
         )}
-        {visibleComments.map((comment) => (
+        {comments.map((comment) => (
           <CommentRow
             key={comment.id}
             comment={comment}

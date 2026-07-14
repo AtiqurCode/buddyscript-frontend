@@ -24,8 +24,10 @@ export interface Reply {
   likedByMe: boolean;
 }
 
+/** A top-level comment. Replies aren't embedded — only a count; the API
+ *  provides them lazily via GET /comments/{id}/replies once expanded. */
 export interface Comment extends Reply {
-  replies: Reply[];
+  replyCount: number;
 }
 
 export interface Post {
@@ -36,10 +38,13 @@ export interface Post {
   visibility: Visibility;
   createdAt: number;
   likesCount: number;
+  /** Total top-level comments (includes latestComment, if present). */
   commentsCount: number;
   likedByMe: boolean;
   /** Preview of who liked (most recent 5) — embedded with the post, not the full list. */
   likedBy: PublicUser[];
+  /** The single most recent top-level comment, or null if there are none. */
+  latestComment: Comment | null;
 }
 
 export interface Credentials {

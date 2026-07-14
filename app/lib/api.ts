@@ -101,7 +101,7 @@ interface ApiReply {
 }
 
 interface ApiComment extends ApiReply {
-  replies?: ApiReply[];
+  replies_count: number;
 }
 
 interface ApiPost {
@@ -115,6 +115,7 @@ interface ApiPost {
   comments_count: number;
   liked_by_me: boolean;
   liked_by: ApiUser[];
+  latest_comment: ApiComment | null;
 }
 
 /** Convert our own `User` (already resolved from the API) into a `PublicUser`. */
@@ -150,7 +151,7 @@ function mapReply(reply: ApiReply): Reply {
 function mapComment(comment: ApiComment): Comment {
   return {
     ...mapReply(comment),
-    replies: (comment.replies ?? []).map(mapReply),
+    replyCount: comment.replies_count,
   };
 }
 
@@ -166,6 +167,7 @@ function mapPost(post: ApiPost): Post {
     commentsCount: post.comments_count,
     likedByMe: post.liked_by_me,
     likedBy: (post.liked_by ?? []).map(mapPublicUser),
+    latestComment: post.latest_comment ? mapComment(post.latest_comment) : null,
   };
 }
 
@@ -249,14 +251,23 @@ export async function togglePostLike(
 
 // --- Comments & replies ------------------------------------------------------
 
+export interface CommentPage {
+  /** Newest first, same order the API returns — one cursor page at a time. */
+  comments: Comment[];
+  nextCursor: string | null;
+}
+
 /**
- * Top-level comments for a post, oldest first (the API returns newest first;
- * PostCard shows only the last two until "view previous" is clicked, which
- * assumes oldest-first order).
+ * A page of top-level comments, newest first. The very latest one is
+ * already embedded in the post from `listPosts` — this is only for
+ * "view previous comments" and further pages beyond it.
  */
-export async function listComments(postId: number): Promise<Comment[]> {
-  const data = await request<{ data: ApiComment[] }>(`/posts/${postId}/comments`);
-  return data.data.map(mapComment).reverse();
+export async function listComments(postId: number, cursor?: string | null): Promise<CommentPage> {
+  const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const data = await request<{ data: ApiComment[]; meta: { next_cursor: string | null } }>(
+    `/posts/${postId}/comments${qs}`,
+  );
+  return { comments: data.data.map(mapComment), nextCursor: data.meta.next_cursor };
 }
 
 export async function addComment(postId: number, text: string): Promise<Comment> {
@@ -265,6 +276,21 @@ export async function addComment(postId: number, text: string): Promise<Comment>
     body: JSON.stringify({ body: text.trim() }),
   });
   return mapComment(data);
+}
+
+export interface ReplyPage {
+  /** Oldest first, same order the API returns. */
+  replies: Reply[];
+  nextCursor: string | null;
+}
+
+/** A comment's replies, loaded only once the user expands them. */
+export async function listReplies(commentId: number, cursor?: string | null): Promise<ReplyPage> {
+  const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const data = await request<{ data: ApiReply[]; meta: { next_cursor: string | null } }>(
+    `/comments/${commentId}/replies${qs}`,
+  );
+  return { replies: data.data.map(mapReply), nextCursor: data.meta.next_cursor };
 }
 
 export async function addReply(commentId: number, text: string): Promise<Reply> {

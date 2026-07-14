@@ -199,8 +199,45 @@
   color: #377dff;
 }
 
-._feed_loading {
-  text-align: center;
-  color: #888;
-  padding: 32px 0;
+/* Shown while the first page of posts is in flight — same card footprint
+   as a real post so the layout doesn't jump once posts arrive. */
+._skeleton_row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+._skeleton_block {
+  background: linear-gradient(90deg, #eceff1 25%, #f6f7f8 37%, #eceff1 63%);
+  background-size: 400% 100%;
+  animation: _skeleton_pulse 1.4s ease infinite;
+  border-radius: 4px;
+}
+
+._skeleton_avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+._skeleton_line {
+  height: 12px;
+  margin-top: 8px;
+}
+
+@keyframes _skeleton_pulse {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  ._skeleton_block {
+    background: linear-gradient(90deg, #2a2f37 25%, #343a42 37%, #2a2f37 63%);
+    background-size: 400% 100%;
+  }
 }
